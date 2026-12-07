@@ -12,6 +12,7 @@ export function ruta(patron, tab, fn) {
   const claves = [];
   const re = new RegExp('^' + patron.replace(/:[a-zA-Z]+/g, (m) => { claves.push(m.slice(1)); return '([^/]+)'; }) + '/?$');
   rutas.push({ re, claves, tab, fn });
+  rutas.sort((a, b) => a.claves.length - b.claves.length);   // lo escrito completo gana sobre lo variable
 }
 
 export const irA = (hash) => { if (location.hash === hash) pintar(); else location.hash = hash; };
@@ -21,7 +22,7 @@ const TABS = [
   ['inventario', '#/inventario', 'Inventario', 'rollo'],
   ['escanear', '#/escanear', 'Escanear', 'qr'],
   ['pedidos', '#/pedidos', 'Pedidos', 'pedidos'],
-  ['mas', '#/mas', 'Más', 'mas'],
+  ['mas', '#/mas', 'Menú', 'menu'],
 ];
 
 export function construirNav() {
@@ -92,6 +93,7 @@ export function iniciarRouter() {
   // así una ficha nunca muestra metros viejos aunque otra pestaña o la app instalada hayan hecho cambios.
   // (No se repinta al volver de la cámara u otra app, para no perder un formulario a medias.)
   window.addEventListener('hashchange', async () => {
+    for (const m of document.querySelectorAll('.modal-fondo')) m.querySelector('[data-x=cancelar], [data-x=aceptar]')?.click();
     try { await recargar(); } catch (e) { console.error(e); }
     pintar();
   });

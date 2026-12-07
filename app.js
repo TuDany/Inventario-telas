@@ -4,8 +4,15 @@ import { abrirDB } from './db.js';
 import { recargar } from './estado.js';
 import { iniciarRouter } from './nucleo.js';
 import { esc } from './ui.js';
+import './inicio.js';
 import './inventario.js';
+import './pedido-form.js';
 import './pedidos.js';
+import './trazos.js';
+import './muestras.js';
+import './editor.js';
+import './composicion.js';
+import './respaldo.js';
 import './ajustes.js';
 import './instalar.js';
 

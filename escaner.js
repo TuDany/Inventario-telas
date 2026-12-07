@@ -6,12 +6,18 @@ export function soportaEscaner() {
   return typeof window !== 'undefined' && 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia;
 }
 
-/** Extrae el código del rollo de lo que dice el QR (una URL con #/rollo/CÓDIGO) o de un texto simple. */
-export function extraerCodigo(texto) {
+/**
+ * Entiende lo que dice un QR o lo que se escribe a mano:
+ *   {tipo:'pedido', uid} | {tipo:'folio', folio} | {tipo:'rollo', codigo} | null
+ */
+export function interpretarCodigo(texto) {
   const t = String(texto || '').trim();
+  const p = t.match(/#\/p\/([A-Za-z0-9]{6,40})(?:[/?#]|$)/);
+  if (p) return { tipo: 'pedido', uid: p[1] };
   const m = t.match(/#\/rollo\/([^/?#\s]+)/i);
-  if (m) { try { return decodeURIComponent(m[1]).trim(); } catch { return m[1].trim(); } }
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(t)) return t;
+  if (m) { try { return { tipo: 'rollo', codigo: decodeURIComponent(m[1]).trim() }; } catch { return { tipo: 'rollo', codigo: m[1].trim() }; } }
+  if (/^(DEMO-)?COR-\d{4}-\d{4,}$/i.test(t)) return { tipo: 'folio', folio: t.toUpperCase() };
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(t)) return { tipo: 'rollo', codigo: t };
   return null;
 }
 

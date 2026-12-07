@@ -118,38 +118,66 @@ const dt = (iso) => (iso ? String(iso).slice(0, 16).replace('T', ' ') : '');
 
 export function tablasExportables(est) {
   const { rollos, movimientos, reservas, pedidos, trazos, ubicaciones, mapaTot } = est;
+  const faltantes = est.faltantes || [], entregas = est.entregas || [], muestras = est.muestras || [];
   const ped = new Map(pedidos.map((p) => [p.id, p]));
-  const tz = new Map(trazos.map((t) => [t.id, t]));
+  const folio = (id) => ped.get(id)?.folio || ped.get(id)?.numero || '';
   const tallasTxt = (ts) => (ts || []).map((t) => `${t.talla}×${t.piezas}`).join(', ');
+  const nombreEstado = (e) => L.ESTADOS_PEDIDO.find((x) => x[0] === e)?.[1] || e;
+  const si = (v) => (v ? 'Sí' : '');
   return [
     {
       id: 'rollos', nombre: 'Rollos',
-      columnas: ['Código', 'Material', 'Tela', 'Tipo de tela', 'Proveedor', 'Fecha de recepción', 'Recibió', 'Color', 'Tono', 'Ancho (cm)', 'Metros iniciales', 'Metros físicos', 'Metros reservados', 'Metros disponibles', 'Estampado', 'Color de fondo', 'Ubicación', 'Estado', 'Observaciones', 'Datos de prueba'],
-      filas: rollos.map((r) => { const t = L.totalesDe(mapaTot, r.codigo); return [r.codigo, L.TIPOS_MATERIAL[r.tipoMaterial] || r.tipoMaterial, r.nombre, r.tipoTela, r.proveedor, r.fechaRecepcion, r.recibio, r.color, r.tono, r.anchoCm, r.metrosIniciales, t.fisico, t.reservado, t.disponible, r.estampado, r.colorFondo, r.ubicacion, r.estado === 'baja' ? 'Baja' : 'Activo', r.observaciones, r.esDemo ? 'Sí' : '']; }),
+      columnas: ['Código', 'Material', 'Tela', 'Tipo de tela', 'Proveedor', 'Fecha de recepción', 'Recibió', 'Color', 'Tono', 'Ancho (cm)', 'Metros iniciales', 'Metros físicos', 'Metros comprometidos', 'Metros disponibles', 'Estampado', 'Color de fondo', 'Ubicación', 'Estado', 'Observaciones', 'Datos de prueba'],
+      filas: rollos.map((r) => { const t = L.totalesDe(mapaTot, r.codigo); return [r.codigo, L.TIPOS_MATERIAL[r.tipoMaterial] || r.tipoMaterial, r.nombre, r.tipoTela, r.proveedor, r.fechaRecepcion, r.recibio, r.color, r.tono, r.anchoCm, r.metrosIniciales, t.fisico, t.reservado, t.disponible, r.estampado, r.colorFondo, r.ubicacion, r.estado === 'baja' ? 'Baja' : 'Activo', r.observaciones, si(r.esDemo)]; }),
     },
     {
       id: 'movimientos', nombre: 'Movimientos',
-      columnas: ['ID', 'Fecha', 'Tipo', 'Rollo', 'Metros', 'Cambio en físico', 'Cambio en reservado', 'Pedido', 'Motivo', 'Observaciones', 'Ubicación anterior', 'Ubicación nueva', 'Datos de prueba'],
-      filas: movimientos.map((m) => [m.id, dt(m.fecha), L.TIPOS_MOV[m.tipo] || m.tipo, m.rolloId, m.metros, m.deltaFisico, m.deltaReservado, ped.get(m.pedidoId)?.numero || '', m.motivo, m.observaciones, m.ubicacionAnterior, m.ubicacionNueva, m.esDemo ? 'Sí' : '']),
+      columnas: ['ID', 'Fecha', 'Tipo', 'Rollo', 'Metros', 'Cambio en físico', 'Cambio en comprometido', 'Pedido', 'Motivo', 'Observaciones', 'Ubicación anterior', 'Ubicación nueva', 'Datos de prueba'],
+      filas: movimientos.map((m) => [m.id, dt(m.fecha), L.TIPOS_MOV[m.tipo] || m.tipo, m.rolloId, m.metros, m.deltaFisico, m.deltaReservado, folio(m.pedidoId), m.motivo, m.observaciones, m.ubicacionAnterior, m.ubicacionNueva, si(m.esDemo)]),
     },
     {
-      id: 'reservas', nombre: 'Reservas',
-      columnas: ['ID', 'Rollo', 'Pedido', 'Metros reservados', 'Estado', 'Metros reales usados', 'Fecha de reserva', 'Entregado a corte', 'Consumo registrado', 'Datos de prueba'],
-      filas: reservas.map((r) => [r.id, r.rolloId, ped.get(r.pedidoId)?.numero || '', r.metros, L.ESTADOS_RESERVA[r.estado] || r.estado, r.metrosReales ?? '', dt(r.fecha), dt(r.fechaEntrega), dt(r.fechaConsumo), r.esDemo ? 'Sí' : '']),
+      id: 'compromisos', nombre: 'Compromisos',
+      columnas: ['ID', 'Rollo', 'Pedido', 'Metros comprometidos', 'Estado', 'Metros reales usados', 'Fecha', 'Consumo registrado', 'Datos de prueba'],
+      filas: reservas.map((r) => [r.id, r.rolloId, folio(r.pedidoId), r.metros, L.ESTADOS_RESERVA[r.estado] || r.estado, r.metrosReales ?? '', dt(r.fecha), dt(r.fechaConsumo), si(r.esDemo)]),
     },
     {
       id: 'pedidos', nombre: 'Pedidos',
-      columnas: ['Número de orden', 'Modelo', 'Fecha de recepción', 'Fecha de entrega', 'Prioridad', 'Estado', 'Tallas y piezas', 'Piezas totales', 'Tela principal', 'Color', 'Tono', 'Forro', 'Color forro', 'Tono forro', 'Muestra', 'Graduación', 'Observaciones', 'Datos de prueba'],
-      filas: pedidos.map((p) => [p.numero, p.modelo, p.fechaRecepcion, p.fechaEntrega, L.PRIORIDADES.find((x) => x[0] === p.prioridad)?.[1], L.ESTADOS_PEDIDO.find((x) => x[0] === p.estado)?.[1], tallasTxt(p.tallas), L.piezasTotales(p.tallas), p.telaPrincipal?.nombre, p.telaPrincipal?.color, p.telaPrincipal?.tono, p.requiereForro ? p.forro?.nombre : '', p.requiereForro ? p.forro?.color : '', p.requiereForro ? p.forro?.tono : '', L.APROBACIONES.find((x) => x[0] === p.aprobMuestra)?.[1], L.APROBACIONES.find((x) => x[0] === p.aprobGraduacion)?.[1], p.observaciones, p.esDemo ? 'Sí' : '']),
+      columnas: ['Folio', 'Patrón', 'Modelo', 'Maquilero', 'Descripción', 'Fecha de recepción', 'Fecha de entrega', 'Prioridad', 'Estado', 'Tallas y piezas', 'Piezas totales', 'Muestras relacionadas', 'Datos por confirmar', 'Observaciones', 'Datos de prueba'],
+      filas: pedidos.map((p) => [p.folio || p.numero, p.patron, p.modelo, p.maquilero, p.descripcion, p.fechaRecepcion, p.fechaEntrega, L.PRIORIDADES.find((x) => x[0] === p.prioridad)?.[1], nombreEstado(p.estado), tallasTxt(p.tallas), L.totalPedido(p), (p.muestraIds || []).map((i) => muestras.find((x) => x.id === i)).filter(Boolean).map((x) => [x.modelo, x.patron].filter(Boolean).join(' / ')).join('; '), (p.porConfirmar || []).join('; '), p.observaciones, si(p.esDemo)]),
+    },
+    {
+      id: 'renglones', nombre: 'Renglones de pedidos',
+      columnas: ['Folio', 'Tela', 'Color', 'Tono', 'Cliente', 'Tallas y piezas', 'Total'],
+      filas: pedidos.flatMap((p) => (p.renglones || []).map((r) => [p.folio || p.numero, r.tela, r.color, r.tono, r.cliente, tallasTxt(r.tallas), L.totalRenglon(r)])),
+    },
+    {
+      id: 'materiales', nombre: 'Forros y auxiliares',
+      columnas: ['Folio', 'Tipo', 'Material', 'Color', 'Tono'],
+      filas: pedidos.flatMap((p) => (p.materiales || []).map((m) => [p.folio || p.numero, L.TIPOS_MATERIAL[m.tipo] || m.tipo, m.tela, m.color, m.tono])),
     },
     {
       id: 'trazos', nombre: 'Trazos',
-      columnas: ['ID', 'Pedido', 'Modelo', 'Material', 'Tela', 'Color', 'Tono', 'Ancho del trazo (m)', 'Largo del trazo (m)', 'Tendidos', 'Tallas y piezas', 'Piezas', 'Consumo estimado (m)', 'Reservado (m)', 'Consumo real (m)', 'Observaciones', 'Datos de prueba'],
+      columnas: ['ID', 'Folio', 'Modelo', 'Material', 'Tela', 'Color', 'Tono', 'Ancho del trazo (m)', 'Largo del trazo (m)', 'Tendidos', 'Tallas y piezas', 'Piezas', 'Consumo estimado (m)', 'Comprometido (m)', 'Consumo real (m)', 'Observaciones', 'Datos de prueba'],
       filas: trazos.map((t) => {
         const rs = reservas.filter((r) => r.trazoId === t.id && r.estado !== 'liberada');
         const real = rs.filter((r) => r.estado === 'consumida');
-        return [t.id, ped.get(t.pedidoId)?.numero || '', t.modelo, L.TIPOS_MATERIAL[t.material] || t.material, t.telaNombre, t.color, t.tono, t.anchoM, t.largoM, t.tendidos, tallasTxt(t.tallas), L.piezasTotales(t.tallas), L.consumoTrazo(t), L.cubiertoPorReservas(reservas, t.id), real.length ? real.reduce((s, r) => s + L.aCm(r.metrosReales), 0) / 100 : '', t.observaciones, t.esDemo ? 'Sí' : ''];
+        return [t.id, folio(t.pedidoId), t.modelo, L.TIPOS_MATERIAL[t.material] || t.material, t.telaNombre, t.color, t.tono, t.anchoM, t.largoM, t.tendidos, tallasTxt(t.tallas), L.piezasTotales(t.tallas), L.consumoTrazo(t), L.cubiertoPorReservas(reservas, t.id), real.length ? real.reduce((s, r) => s + L.aCm(r.metrosReales), 0) / 100 : '', t.observaciones, si(t.esDemo)];
       }),
+    },
+    {
+      id: 'entregas', nombre: 'Entregas a corte',
+      columnas: ['Folio', 'Cortador', 'Fecha y hora', 'Observaciones', 'Metros que seguían comprometidos', 'Datos de prueba'],
+      filas: entregas.map((e) => [e.folio || folio(e.pedidoId), e.cortador, dt(e.fecha), e.observaciones, (e.comprometidos || []).reduce((s, c) => s + L.aCm(c.metros), 0) / 100, si(e.esDemo)]),
+    },
+    {
+      id: 'faltantes', nombre: 'Faltantes',
+      columnas: ['Folio', 'Fecha y hora', 'Material', 'Tela', 'Color', 'Tono', 'Forro', 'Metros faltantes', 'Rollo relacionado', 'Descripción', 'Estado', 'Cómo se resolvió', 'Fecha de resolución', 'Observaciones de la resolución', 'Rollos involucrados', 'Datos de prueba'],
+      filas: faltantes.map((f) => [f.folio || folio(f.pedidoId), dt(f.fecha), f.material, f.tela, f.color, f.tono, f.forro, f.metros ?? '', f.rolloId, f.descripcion, f.estado === 'resuelto' ? 'Resuelto' : 'Abierto', L.SOLUCIONES_FALTANTE.find((x) => x[0] === f.resolucion?.tipo)?.[1] || '', dt(f.resolucion?.fecha), f.resolucion?.observaciones || '', (f.resolucion?.rollos || []).join(', '), si(f.esDemo)]),
+    },
+    {
+      id: 'muestras', nombre: 'Muestras',
+      columnas: ['ID', 'Modelo', 'Patrón', 'Nombre', 'Descripción', 'Fecha de registro', 'Tela principal', 'Color', 'Tono', 'Forro', 'Manga', 'Cuello', 'Accesorios', 'Materiales adicionales', 'Obs. de confección', 'Observaciones', 'Fotos', 'Pedidos relacionados', 'Datos de prueba'],
+      filas: muestras.map((x) => [x.id, x.modelo, x.patron, x.nombre, x.descripcion, x.fechaRegistro, x.telaPrincipal, x.color, x.tono, x.forro, x.manga, x.cuello, (x.accesorios || []).join('; '), (x.materiales || []).map((m) => [m.nombre, m.detalle].filter(Boolean).join(': ')).join('; '), x.obsConfeccion, x.observaciones, (x.fotos || []).length, pedidos.filter((p) => (p.muestraIds || []).includes(x.id)).map((p) => p.folio).join(', '), si(x.esDemo)]),
     },
     {
       id: 'ubicaciones', nombre: 'Ubicaciones',

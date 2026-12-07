@@ -1,4 +1,4 @@
-// operaciones.js — Acciones con confirmación que se usan desde varias pantallas.
+// operaciones.js — Acciones sobre compromisos de tela que se usan desde varias pantallas.
 // Toda la matemática vive en logica.js y todo el guardado en db.js; aquí solo se pregunta y se avisa.
 
 import * as L from './logica.js';
@@ -10,12 +10,12 @@ import { numeroPedido } from './estado.js';
 export async function liberarReserva(rs) {
   const ped = numeroPedido(rs.pedidoId);
   const ok = await confirmar(
-    'Liberar reserva',
-    [`Se liberarán ${m(rs.metros)} del rollo ${rs.rolloId}${ped ? ` (pedido ${ped})` : ''}.`, 'Los metros físicos no cambian: esos metros vuelven a quedar disponibles.'],
-    { aceptar: 'Liberar metros' },
+    'Liberar metros',
+    [`${m(rs.metros)} del rollo ${rs.rolloId}${ped ? ` (${ped})` : ''} vuelven a estar disponibles.`, 'Los metros físicos no cambian.'],
+    { aceptar: 'Liberar' },
   );
   if (!ok) return false;
-  const r = await correr(() => D.liberarReserva(rs.id, 'Reserva liberada manualmente'), { exito: `${m(rs.metros)} liberados` });
+  const r = await correr(() => D.liberarReserva(rs.id, 'Liberado manualmente'), { exito: `${m(rs.metros)} liberados` });
   if (r.ok) await refrescar();
   return !!r.ok;
 }
@@ -23,15 +23,15 @@ export async function liberarReserva(rs) {
 export async function registrarConsumoReal(rs) {
   const ped = numeroPedido(rs.pedidoId);
   const html = `
-    <p>Rollo <b>${esc(rs.rolloId)}</b>${ped ? `, pedido <b>${esc(ped)}</b>` : ''}. Reservaste <b>${m(rs.metros)}</b>.</p>
-    ${campo({ id: 'real', etiqueta: 'Metros realmente utilizados', tipo: 'decimal', valor: String(rs.metros), req: true })}
+    <p>Rollo <b>${esc(rs.rolloId)}</b>${ped ? ` · <b>${esc(ped)}</b>` : ''}<br>Comprometidos: <b>${m(rs.metros)}</b></p>
+    ${campo({ id: 'real', etiqueta: 'Metros que realmente se usaron', tipo: 'decimal', valor: String(rs.metros), req: true })}
     <p class="sub" id="real-calc" aria-live="polite"></p>
-    ${areaTexto({ id: 'obs', etiqueta: 'Observaciones (opcional)', filas: 2 })}
-    <p class="chico-txt">Esto descuenta del rollo solo los metros usados y libera el sobrante de la reserva. Solo se puede registrar una vez por reserva.</p>`;
+    ${areaTexto({ id: 'obs', etiqueta: 'Notas (opcional)', filas: 2 })}
+    <p class="chico-txt">Confirma solo con el dato real. Se registra una sola vez.</p>`;
   const datos = await dialogo({
-    titulo: 'Registrar consumo real',
+    titulo: 'Consumo real',
     html,
-    aceptar: 'Registrar consumo',
+    aceptar: 'Confirmar consumo',
     montar: (el) => {
       montarDictado(el);
       const inp = el.querySelector('#real');
@@ -40,7 +40,7 @@ export async function registrarConsumoReal(rs) {
         const n = L.leerNumero(inp.value);
         if (Number.isNaN(n) || n < 0) { calc.textContent = ''; return; }
         const dif = L.redondear(rs.metros - n);
-        calc.textContent = dif > 0 ? `Sobrante que se libera: ${m(dif)}` : dif < 0 ? `Se usaron ${m(-dif)} más de los reservados.` : 'Se usó exactamente lo reservado.';
+        calc.textContent = dif > 0 ? `Se liberan ${m(dif)}.` : dif < 0 ? `${m(-dif)} más de lo comprometido: se anota como ajuste.` : 'Exactamente lo comprometido.';
       };
       inp.addEventListener('input', act); act();
     },
@@ -54,20 +54,7 @@ export async function registrarConsumoReal(rs) {
   const r = await correr((confirmado) => D.registrarConsumo(rs.id, { ...datos, confirmado }), { exito: '' });
   if (!r.ok) return false;
   const sobrante = L.redondear(rs.metros - datos.reales);
-  toast(sobrante > 0 ? `Consumo registrado: ${m(datos.reales)}. Se liberaron ${m(sobrante)}.` : `Consumo registrado: ${m(datos.reales)}.`);
+  toast(sobrante > 0 ? `Consumo: ${m(datos.reales)}. Liberados ${m(sobrante)}.` : `Consumo: ${m(datos.reales)}.`);
   await refrescar();
   return true;
-}
-
-export async function entregarACorte(pedido, reservasActivas) {
-  const total = reservasActivas.reduce((s, r) => s + L.aCm(r.metros), 0) / 100;
-  const ok = await confirmar(
-    'Entregar material a corte',
-    [`Pedido ${pedido.numero}: se entregarán ${reservasActivas.length} reserva(s), ${m(total)} en total.`, 'Los metros siguen contando en el rollo hasta que registres el consumo real.'],
-    { aceptar: 'Registrar entrega' },
-  );
-  if (!ok) return false;
-  const r = await correr(() => D.entregarACorte(pedido.id), { exito: 'Entrega a corte registrada' });
-  if (r.ok) await refrescar();
-  return !!r.ok;
 }

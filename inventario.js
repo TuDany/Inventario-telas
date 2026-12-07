@@ -2,15 +2,15 @@
 
 import * as L from './logica.js';
 import * as D from './db.js';
-import { E, rolloPorCodigo, totales, ubicacionesActivas, valoresUnicos, reservasDeRollo, numeroPedido, recargar } from './estado.js';
+import { E, rolloPorCodigo, totales, ubicacionesActivas, valoresUnicos, reservasDeRollo, numeroPedido, pedidoPorUid, pedidoPorFolio, recargar } from './estado.js';
 import {
   $, $$, esc, ico, fecha, fechaHora, m, mSigno, badge, medidor, toast, dialogo, confirmar, aviso, correr, ocupado,
-  campo, selector, areaTexto, datalist, val, campoFoto, montarFotos, montarDictado, cargarFotos, badgeEstado, textoDias, badgePrioridad,
+  campo, selector, areaTexto, datalist, val, campoFoto, montarFotos, montarDictado, cargarFotos, badgeEstado, textoDias, badgePrioridad, verFoto,
 } from './ui.js';
 import { ruta, irA, refrescar, alSalir } from './nucleo.js';
 import { qrSvg } from './qr.js';
 import { urlRollo, imprimirEtiquetas, etiquetaPNG, etiquetaHtml, FORMATOS } from './etiquetas.js';
-import { soportaEscaner, iniciarEscaner, extraerCodigo } from './escaner.js';
+import { soportaEscaner, iniciarEscaner, interpretarCodigo } from './escaner.js';
 import { descargar } from './exportar.js';
 import { liberarReserva, registrarConsumoReal } from './operaciones.js';
 
@@ -25,20 +25,20 @@ export function tarjetaRollo(r) {
   const detalle = [r.color, r.tono].filter(Boolean).join(', ');
   const baja = r.estado === 'baja';
   return `<a class="item" href="${href(r.codigo)}" ${baja ? 'style="opacity:.6"' : ''}>
-    <div class="foto-prev" ${r.fotoTelaId ? `data-foto="${r.fotoTelaId}"` : ''}>${r.fotoTelaId ? '' : ico('rollo')}</div>
+    <div class="foto-prev" ${r.fotoTelaId ? `data-mini="${r.fotoTelaId}"` : ''}>${r.fotoTelaId ? '' : ico('rollo')}</div>
     <div class="item-cuerpo">
       <div class="item-titulo"><b>${esc(r.nombre)}</b><span class="cod">${esc(r.codigo)}</span></div>
       <div class="item-linea"><span>${esc(detalle || 'Sin color registrado')}</span>${r.anchoCm ? `<span>${r.anchoCm} cm de ancho</span>` : ''}${baja ? badge('Baja', 'neutro') : ''}${r.esDemo ? badge('Prueba', 'info') : ''}</div>
       <div class="item-linea">${ico('pin')}<span>${esc(r.ubicacion || 'Sin ubicación')}</span></div>
       ${baja ? '' : medidor(r, t)}
-      ${baja ? '' : `<div class="mini-cifras"><span>Disponible <b>${L.formatoM(t.disponible)}</b> m</span><span>Reservado <b>${L.formatoM(t.reservado)}</b></span><span>Físico <b>${L.formatoM(t.fisico)}</b></span></div>`}
+      ${baja ? '' : `<div class="mini-cifras"><span>Disponible <b>${L.formatoM(t.disponible)}</b> m</span><span>Comprometido <b>${L.formatoM(t.reservado)}</b></span><span>Físico <b>${L.formatoM(t.fisico)}</b></span></div>`}
     </div></a>`;
 }
 
 function cantidadMov(mv) {
-  if (mv.deltaFisico) return `<span class="${mv.deltaFisico > 0 ? 'pos' : 'neg'}">${mSigno(mv.deltaFisico)}</span>${mv.deltaReservado ? `<small>reservado ${mSigno(mv.deltaReservado)}</small>` : ''}`;
-  if (mv.deltaReservado) return `<span>${mSigno(mv.deltaReservado)}</span><small>reservado</small>`;
-  if (mv.tipo === 'entrega_corte') return `<span>${m(mv.metros)}</span><small>a corte</small>`;
+  if (mv.deltaFisico) return `<span class="${mv.deltaFisico > 0 ? 'pos' : 'neg'}">${mSigno(mv.deltaFisico)}</span>${mv.deltaReservado ? `<small>comprometido ${mSigno(mv.deltaReservado)}</small>` : ''}`;
+  if (mv.deltaReservado) return `<span>${mSigno(mv.deltaReservado)}</span><small>comprometido</small>`;
+  if (mv.tipo === 'entrega_corte') return `<span>${m(mv.metros)}</span><small>a corte (anterior)</small>`;
   return '';
 }
 
@@ -76,72 +76,9 @@ function montarChipsUbicacion(raiz) {
   }
 }
 
-// =====================================================================
-// Inicio
-// =====================================================================
-
-function alerta(tono, icono, titulo, detalle, destino) {
-  const tag = destino ? 'a' : 'div';
-  return `<${tag} class="alerta a-${tono}" ${destino ? `href="${destino}"` : ''}>${ico(icono)}<div><strong>${esc(titulo)}</strong>${detalle ? `<span>${esc(detalle)}</span>` : ''}</div></${tag}>`;
-}
-
-function diasDesde(iso) {
-  if (!iso) return null;
-  return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
-}
-
-ruta('/', 'inicio', async () => {
-  const hay = E.rollos.length > 0;
-  const r = L.resumenInicio({ rollos: E.rollos, mapaTot: E.mapaTot, pedidos: E.pedidos, umbralPocoM: E.config.umbralPocoM, diasAlerta: E.config.diasAlerta });
-  const errores = L.verificarIntegridad({ rollos: E.rollos, movimientos: E.movimientos, reservas: E.reservas }).filter((p) => p.nivel === 'error');
-
-  const alertas = [];
-  if (errores.length) alertas.push(alerta('peligro', 'alerta', 'El inventario tiene una inconsistencia', `${errores.length} problema(s) detectado(s). Revisa antes de seguir registrando.`, '#/reportes'));
-  const dr = diasDesde(E.ultimoRespaldo);
-  if ((hay || E.pedidos.length) && (dr === null || dr >= 7)) {
-    alertas.push(alerta('aviso', 'bajar', dr === null ? 'Todavía no has hecho un respaldo' : `Tu último respaldo fue hace ${dr} días`, 'Haz uno y guárdalo fuera del teléfono (Drive, WhatsApp o correo).', '#/config'));
-  }
-  for (const p of r.detenidos) alertas.push(alerta('peligro', 'alerta', `Pedido ${p.numero} detenido por falta de material`, p.modelo, `#/pedido/${p.id}`));
-  for (const p of L.ordenarPedidos(r.vencidos)) alertas.push(alerta('peligro', 'alerta', `Pedido ${p.numero} vencido`, `${p.modelo}. ${textoDias(p.fechaEntrega).texto}.`, `#/pedido/${p.id}`));
-  for (const p of L.ordenarPedidos(r.proximos)) alertas.push(alerta('aviso', 'pedidos', `Pedido ${p.numero}: ${textoDias(p.fechaEntrega).texto.toLowerCase()}`, p.modelo, `#/pedido/${p.id}`));
-
-  const pendOrden = L.ordenarPedidos(r.pendientes).slice(0, 3);
-  const entradas = ordenarMovs(E.movimientos.filter((x) => x.tipo === 'entrada')).slice(0, 3);
-  const ultimos = ordenarMovs(E.movimientos).slice(0, 6);
-
-  const bienvenida = !hay ? `<div class="panel vacio"><h2>Aún no hay rollos</h2><p>Registra el primero cuando llegue tela, o carga datos de prueba (ficticios) para conocer la aplicación.</p><a class="btn" href="#/registrar">Registrar el primer rollo</a><a class="btn sec" href="#/config">Cargar datos de prueba</a></div>` : '';
-
-  const html = `
-    <div class="atajos">
-      <a class="atajo primario" href="#/registrar">${ico('mas2')}Registrar rollo</a>
-      <a class="atajo claro" href="#/escanear">${ico('qr')}Escanear QR</a>
-    </div>
-    ${bienvenida}
-    ${hay ? `<div class="panel seccion" style="margin-top:14px">
-      <div class="sub">Metros físicos en el taller</div>
-      <div class="gran-cifra"><b>${L.formatoM(r.fisico)}</b><span>m en ${r.totalRollos} ${r.totalRollos === 1 ? 'rollo' : 'rollos'}</span></div>
-      <div style="margin-top:12px">${medidorTotal(r)}</div>
-      <div class="cifras" style="grid-template-columns:1fr 1fr 1fr">
-        <div class="cifra"><b>${L.formatoM(r.disponible)}</b><span><i class="i-disp"></i>Disponible</span></div>
-        <div class="cifra"><b>${L.formatoM(r.reservado)}</b><span><i class="i-res"></i>Reservado</span></div>
-        <div class="cifra"><b>${r.pendientes.length}</b><span>Pedidos pendientes</span></div>
-      </div></div>` : ''}
-    ${alertas.length ? `<div class="seccion"><h2>Requiere atención</h2>${alertas.join('')}</div>` : (hay ? `<div class="seccion">${alerta('ok', 'check', 'Todo en orden', 'No hay pedidos vencidos, detenidos ni inconsistencias.')}</div>` : '')}
-    ${r.pendientes.length ? `<div class="seccion"><h2>Pedidos pendientes<a href="#/pedidos">Ver los ${r.pendientes.length}</a></h2><div class="lista">${pendOrden.map(pedidoMini).join('')}</div></div>` : ''}
-    ${r.pocos.length ? `<div class="seccion"><h2>Poca tela<a href="#/inventario">Inventario</a></h2><div class="lista">${r.pocos.slice(0, 4).map((x) => tarjetaRollo(x.rollo)).join('')}</div><p class="chico-txt" style="margin-top:8px">Se avisa cuando quedan ${L.formatoM(E.config.umbralPocoM)} m disponibles o menos. Se cambia en Configuración.</p></div>` : ''}
-    ${entradas.length ? `<div class="seccion"><h2>Últimas entradas</h2><div class="panel historial">${entradas.map((x) => filaMovimiento(x, { mostrarRollo: true })).join('')}</div></div>` : ''}
-    ${ultimos.length ? `<div class="seccion"><h2>Últimos movimientos<a href="#/movimientos">Ver todos</a></h2><div class="panel historial">${ultimos.map((x) => filaMovimiento(x, { mostrarRollo: true })).join('')}</div></div>` : ''}`;
-  return { titulo: 'Inicio', html, despues: (raiz) => cargarFotos(raiz, D.urlFoto) };
-});
-
-function medidorTotal(r) {
-  const fis = Math.max(r.fisico, 0.01);
-  return `<div class="medidor grande" role="img" aria-label="Disponible ${L.formatoM(r.disponible)} m, reservado ${L.formatoM(r.reservado)} m"><span class="m-disp" style="width:${(Math.max(0, r.disponible) / fis * 100).toFixed(2)}%"></span><span class="m-res" style="width:${(Math.min(r.reservado, r.fisico) / fis * 100).toFixed(2)}%"></span></div>`;
-}
-
 export function pedidoMini(p) {
   const d = textoDias(p.fechaEntrega);
-  return `<a class="item pedido" href="#/pedido/${p.id}"><div class="item-cuerpo"><div class="item-titulo"><b>${esc(p.numero)}, ${esc(p.modelo)}</b></div><div class="badges">${badgeEstado(p.estado)}${badgePrioridad(p.prioridad)}${badge(d.texto, d.tono)}</div></div></a>`;
+  return `<a class="item pedido" href="#/pedido/${p.id}"><div class="item-cuerpo"><div class="item-titulo"><b>${esc(p.folio || p.numero)}, ${esc(p.modelo || p.patron || '')}</b></div><div class="badges">${badgeEstado(p.estado)}${badgePrioridad(p.prioridad)}${badge(d.texto, d.tono)}</div></div></a>`;
 }
 
 // =====================================================================
@@ -171,7 +108,7 @@ function resumenGrupo(rs) {
 
 function grupo(titulo, sub, rs, abierto) {
   const s = resumenGrupo(rs);
-  return `<details class="panel" ${abierto ? 'open' : ''} style="padding:0"><summary style="list-style:none;cursor:pointer;padding:14px 16px;display:grid;gap:4px"><div class="item-titulo"><b>${esc(titulo)}</b><span class="cod">${rs.length} ${rs.length === 1 ? 'rollo' : 'rollos'}</span></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}<div class="mini-cifras"><span>Disponible <b>${L.formatoM(s.disponible)}</b> m</span><span>Reservado <b>${L.formatoM(s.reservado)}</b></span><span>Físico <b>${L.formatoM(s.fisico)}</b></span></div></summary><div class="lista" style="padding:0 12px 12px">${rs.map(tarjetaRollo).join('')}</div></details>`;
+  return `<details class="panel" ${abierto ? 'open' : ''} style="padding:0"><summary style="list-style:none;cursor:pointer;padding:14px 16px;display:grid;gap:4px"><div class="item-titulo"><b>${esc(titulo)}</b><span class="cod">${rs.length} ${rs.length === 1 ? 'rollo' : 'rollos'}</span></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}<div class="mini-cifras"><span>Disponible <b>${L.formatoM(s.disponible)}</b> m</span><span>Comprometido <b>${L.formatoM(s.reservado)}</b></span><span>Físico <b>${L.formatoM(s.fisico)}</b></span></div></summary><div class="lista" style="padding:0 12px 12px">${rs.map(tarjetaRollo).join('')}</div></details>`;
 }
 
 function listaInventario() {
@@ -210,7 +147,7 @@ ruta('/inventario', 'inventario', async (_, q) => {
     titulo: 'Inventario', html,
     acciones: `<a class="btn" href="#/registrar">${ico('mas2')}Registrar</a>`,
     despues: (raiz) => {
-      const repintar = () => { $('#lista-inv', raiz).innerHTML = listaInventario(); cargarFotos(raiz, D.urlFoto); };
+      const repintar = () => { $('#lista-inv', raiz).innerHTML = listaInventario(); cargarFotos(raiz); };
       $('#buscar', raiz).addEventListener('input', (e) => { filtro.texto = e.target.value; repintar(); });
       raiz.addEventListener('click', (e) => {
         const bm = e.target.closest('[data-modo]'); const bt = e.target.closest('[data-mat]'); const bb = e.target.closest('[data-bajas]');
@@ -218,7 +155,7 @@ ruta('/inventario', 'inventario', async (_, q) => {
         if (bt) { filtro.material = bt.dataset.mat; $$('[data-mat]', raiz).forEach((x) => x.classList.toggle('activo', x === bt)); repintar(); }
         if (bb) { filtro.bajas = !filtro.bajas; bb.classList.toggle('activo', filtro.bajas); repintar(); }
       });
-      cargarFotos(raiz, D.urlFoto);
+      cargarFotos(raiz);
     },
   };
 });
@@ -297,7 +234,7 @@ async function pantallaFormularioRollo({ rollo, igual }) {
       const blobs = montarFotos(raiz);
       montarDictado(raiz);
       montarChipsUbicacion(raiz);
-      cargarFotos(raiz, D.urlFoto);
+      cargarFotos(raiz);
       $('#form-rollo', raiz).addEventListener('submit', async (e) => {
         e.preventDefault();
         const boton = $('#guardar', raiz);
@@ -368,14 +305,8 @@ ruta('/rollo/:codigo/guardado', 'inventario', async ({ codigo }) => {
 function noEncontrado(codigo) {
   return {
     titulo: 'Rollo no encontrado', atras: '#/inventario',
-    html: `<div class="panel vacio"><p><strong>No encontré el rollo ${esc(codigo)} en este teléfono.</strong></p><p>Puede ser un código mal escrito, o que los datos estén en otro teléfono o en otra dirección de la aplicación. Si tienes un respaldo, restáuralo desde Configuración.</p><a class="btn" href="#/inventario?q=${encodeURIComponent(codigo)}">Buscar en el inventario</a><a class="btn sec" href="#/escanear">Escanear otro QR</a></div>`,
+    html: `<div class="panel vacio"><p><strong>No encontré el rollo ${esc(codigo)} en este teléfono.</strong></p><p>Puede ser un código mal escrito, o que los datos estén en otro teléfono o en otra dirección de la aplicación. Si tienes un respaldo, restáuralo desde Respaldos.</p><a class="btn" href="#/inventario?q=${encodeURIComponent(codigo)}">Buscar en el inventario</a><a class="btn sec" href="#/escanear">Escanear otro QR</a></div>`,
   };
-}
-
-async function verFoto(id, titulo) {
-  const u = await D.urlFoto(id);
-  if (!u) return;
-  await dialogo({ titulo, html: `<img src="${u}" alt="${esc(titulo)}" style="width:100%;border-radius:12px;display:block">`, aceptar: 'Cerrar', soloAviso: true });
 }
 
 ruta('/rollo/:codigo', 'inventario', async ({ codigo }) => {
@@ -387,9 +318,9 @@ ruta('/rollo/:codigo', 'inventario', async ({ codigo }) => {
   const vigentes = reservasDeRollo(r.codigo).filter((x) => x.estado === 'activa' || x.estado === 'entregada');
   const nombreColor = [r.color, r.tono].filter(Boolean).join(', ') || 'Sin color registrado';
 
-  const reservasHtml = vigentes.length ? `<div class="seccion"><h2>Reservas vigentes</h2><div class="pila-chica">${vigentes.map((x) => `
+  const reservasHtml = vigentes.length ? `<div class="seccion"><h2>Compromisos vigentes</h2><div class="pila-chica">${vigentes.map((x) => `
     <div class="panel pila-chica"><div class="item-titulo"><b>${m(x.metros)}</b>${badge(L.ESTADOS_RESERVA[x.estado], x.estado === 'activa' ? 'aviso' : 'info')}</div>
-    <div class="sub">${x.pedidoId ? `Pedido <a href="#/pedido/${x.pedidoId}">${esc(numeroPedido(x.pedidoId))}</a>` : 'Sin pedido'}. Reservado el ${fecha(x.fecha)}.</div>
+    <div class="sub">${x.pedidoId ? `Pedido <a href="#/pedido/${x.pedidoId}">${esc(numeroPedido(x.pedidoId))}</a>` : 'Sin pedido'}. Comprometido el ${fecha(x.fecha)}.</div>
     <div class="fila dos">${x.estado === 'activa' ? `<button class="btn sec chico" data-liberar="${x.id}">Liberar</button>` : ''}<button class="btn chico" data-consumo="${x.id}">Registrar consumo real</button></div></div>`).join('')}</div></div>` : '';
 
   const html = `
@@ -401,8 +332,8 @@ ruta('/rollo/:codigo', 'inventario', async ({ codigo }) => {
       </div>
       <hr class="separador">
       ${activo ? medidor(r, t).replace('class="medidor', 'class="medidor grande') : ''}
-      <div class="cifras"><div class="cifra"><b>${L.formatoM(t.disponible)}</b><span><i class="i-disp"></i>Disponible</span></div><div class="cifra"><b>${L.formatoM(t.reservado)}</b><span><i class="i-res"></i>Reservado</span></div><div class="cifra"><b>${L.formatoM(t.fisico)}</b><span><i class="i-fis"></i>Físico</span></div></div>
-      <p class="chico-txt" style="margin-top:8px">Entró con ${m(r.metrosIniciales)}. Disponible = físico menos reservado.${t.disponibleCm < 0 ? ' <b style="color:var(--peligro)">Está sobre-reservado.</b>' : ''}</p>
+      <div class="cifras"><div class="cifra"><b>${L.formatoM(t.disponible)}</b><span><i class="i-disp"></i>Disponible</span></div><div class="cifra"><b>${L.formatoM(t.reservado)}</b><span><i class="i-res"></i>Comprometido</span></div><div class="cifra"><b>${L.formatoM(t.fisico)}</b><span><i class="i-fis"></i>Físico</span></div></div>
+      <p class="chico-txt" style="margin-top:8px">Entró con ${m(r.metrosIniciales)}. Disponible = físico menos comprometido.${t.disponibleCm < 0 ? ' <b style="color:var(--peligro)">Hay más metros comprometidos que físicos.</b>' : ''}</p>
     </div>
     <div class="panel seccion"><div class="sub">Ubicación</div><div class="ubic-grande">${ico('pin')}<span>${esc(r.ubicacion || 'Sin ubicación')}</span></div>
       ${activo ? `<button class="btn sec ancho" id="b-mover" style="margin-top:12px">${ico('mover')}Cambiar ubicación</button>` : ''}</div>
@@ -429,8 +360,8 @@ ruta('/rollo/:codigo', 'inventario', async ({ codigo }) => {
   return {
     titulo: r.codigo, atras: '#/inventario', html,
     despues: (raiz) => {
-      cargarFotos(raiz, D.urlFoto);
-      raiz.addEventListener('click', (e) => { const v = e.target.closest('[data-ver]'); if (v) verFoto(Number(v.dataset.ver), 'Foto del rollo ' + r.codigo); });
+      cargarFotos(raiz);
+      raiz.addEventListener('click', (e) => { const v = e.target.closest('[data-ver]'); if (v) verFoto(Number(v.dataset.ver), 'Foto del rollo ' + r.codigo, `${r.codigo}.jpg`); });
       $('#b-etq', raiz)?.addEventListener('click', () => abrirEtiqueta(r));
       $('#b-mover', raiz)?.addEventListener('click', () => accionMover(r));
       $('#b-ajuste', raiz)?.addEventListener('click', () => accionAjuste(r));
@@ -457,7 +388,7 @@ async function accionMover(r) {
 
 async function accionAjuste(r) {
   const t = totales(r.codigo);
-  const html = `<p>El sistema registra <b>${m(t.fisico)}</b> físicos (${m(t.reservado)} reservados).</p>
+  const html = `<p>El sistema registra <b>${m(t.fisico)}</b> físicos (${m(t.reservado)} comprometidos).</p>
     ${campo({ id: 'contado', etiqueta: 'Metros que realmente hay en el rollo', tipo: 'decimal', req: true })}
     ${campo({ id: 'motivo', etiqueta: 'Motivo del ajuste', lista: 'dl-mot', req: true })}${datalist('dl-mot', ['Conteo físico', 'Merma o desperdicio', 'Error de captura', 'Tela con defecto'])}
     ${areaTexto({ id: 'obs', etiqueta: 'Observaciones (opcional)', filas: 2 })}
@@ -487,10 +418,10 @@ async function accionDevolucion(r) {
 
 async function accionConsumoDirecto(r) {
   const t = totales(r.codigo);
-  const html = `<p>Úsalo cuando se gasta tela <b>sin pedido</b> ni reserva (muestras, pruebas). Solo se pueden tomar metros disponibles: <b>${m(t.disponible)}</b>.</p>
+  const html = `<p>Úsalo cuando se gasta tela <b>sin pedido</b> ni compromiso (muestras, pruebas). Solo se pueden tomar metros disponibles: <b>${m(t.disponible)}</b>.</p>
     ${campo({ id: 'metros', etiqueta: 'Metros consumidos', tipo: 'decimal', req: true })}${campo({ id: 'motivo', etiqueta: 'Motivo', lista: 'dl-mot3', req: true })}${datalist('dl-mot3', ['Muestra', 'Prueba de tendido', 'Uso interno'])}
     ${areaTexto({ id: 'obs', etiqueta: 'Observaciones (opcional)', filas: 2, dictado: false })}
-    <p class="chico-txt">Si la tela es para un pedido, no uses esta opción: reserva el material desde el pedido para no descontarlo dos veces.</p>`;
+    <p class="chico-txt">Si la tela es para un pedido, no uses esta opción: compromete el material desde el trazo del pedido para no descontarlo dos veces.</p>`;
   const d = await pedirDatos({ titulo: 'Consumo sin pedido', html, aceptar: 'Registrar consumo', leer: (el) => {
     const n = L.leerNumero(val(el, 'metros'));
     if (!(n > 0)) return { ok: false, error: 'Escribe los metros con números.' };
@@ -562,17 +493,23 @@ ruta('/etiquetas', 'mas', async () => {
 ruta('/escanear', 'escanear', async () => {
   const hay = soportaEscaner();
   const html = `
-    ${hay ? `<div class="visor"><video id="video" muted playsinline></video><div class="marco"></div><div class="nota" id="esc-nota">Apunta al código QR de la etiqueta</div></div>
-      <div class="fila" style="margin-top:10px"><button class="btn sec chico" id="b-luz" hidden>Linterna</button></div>` : `<div class="alerta a-aviso">${ico('alerta')}<div><strong>Este navegador no puede leer QR dentro de la app</strong><span>Abre la cámara normal del teléfono, apunta a la etiqueta y toca el enlace: se abrirá la ficha del rollo. O escribe el código aquí abajo.</span></div></div>`}
+    ${hay ? `<div class="visor"><video id="video" muted playsinline></video><div class="marco"></div><div class="nota" id="esc-nota">Apunta al QR del rollo o del pedido</div></div>
+      <div class="fila" style="margin-top:10px"><button class="btn sec chico" id="b-luz" hidden>Linterna</button></div>` : `<div class="alerta a-aviso">${ico('alerta')}<div><strong>Este navegador no puede leer QR dentro de la app</strong><span>Abre la cámara normal del teléfono, apunta a la etiqueta y toca el enlace: se abrirá el rollo o el pedido. O escribe el código aquí abajo.</span></div></div>`}
     <p class="alerta a-peligro" id="esc-error" hidden></p>
     <form class="panel pila seccion" id="form-cod" novalidate><h2 style="font-size:17px">¿Sin cámara? Escribe el código</h2>
-      ${campo({ id: 'cod', etiqueta: 'Código del rollo', extra: 'autocapitalize="characters" enterkeyhint="go"', ayuda: 'Ejemplo: ROL-0001' })}
-      <button class="btn ancho" type="submit">Abrir rollo</button></form>`;
+      ${campo({ id: 'cod', etiqueta: 'Código del rollo o folio del pedido', extra: 'autocapitalize="characters" enterkeyhint="go"', ayuda: 'Ejemplos: ROL-0001 o COR-2026-0001' })}
+      <button class="btn ancho" type="submit">Abrir</button></form>`;
   return { titulo: 'Escanear QR', html, despues: (raiz) => {
     const abrir = (texto) => {
-      const cod = extraerCodigo(texto);
-      if (!cod) return false;
-      irA(href(rolloPorCodigo(cod)?.codigo || cod));
+      const c = interpretarCodigo(texto);
+      if (!c) return false;
+      if (c.tipo === 'pedido') { irA(`#/p/${c.uid}`); return true; }
+      if (c.tipo === 'folio') {
+        const p = pedidoPorFolio(c.folio);
+        if (!p) { toast(`No hay un pedido ${c.folio} en este teléfono.`, 'aviso'); return false; }
+        irA(`#/pedido/${p.id}`); return true;
+      }
+      irA(href(rolloPorCodigo(c.codigo)?.codigo || c.codigo));
       return true;
     };
     $('#form-cod', raiz).addEventListener('submit', (e) => { e.preventDefault(); const t = val(raiz, 'cod'); if (!t) return; if (!abrir(t)) toast('Ese código no es válido.', 'aviso'); });
@@ -583,7 +520,7 @@ ruta('/escanear', 'escanear', async () => {
       if (!vivo) return;
       esc_ = await iniciarEscaner($('#video', raiz), (raw) => {
         esc_?.detener();
-        if (!abrir(raw)) { toast('Ese QR no es de un rollo de este inventario.', 'aviso'); temporizador = setTimeout(arrancar, 1500); }
+        if (!abrir(raw)) { toast('Ese QR no es de esta aplicación.', 'aviso'); temporizador = setTimeout(arrancar, 1500); }
         else if (navigator.vibrate) navigator.vibrate(60);
       }, (err) => {
         const e = $('#esc-error', raiz);
